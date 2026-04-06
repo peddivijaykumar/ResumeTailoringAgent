@@ -1,21 +1,21 @@
-# 🤖 ResumeTailoringAgent
+# 🤖ResumeTailoringAgent
 
-An AI-powered system that analyzes user resumes and automatically tailors them for specific job roles using intelligent context understanding, vector databases, and automation.
+An AI-powered system that analyzes user resumes and automatically tailors them for specific job roles using context-aware intelligence and retrieval-based techniques.
 
 ---
 
 ## 🚀 Features
 
-- 📄 Resume Upload & Parsing  
-- 🧠 Skill Extraction using NLP  
-- 🎯 Job-Specific Resume Tailoring  
-- 🔍 Context-aware matching using RAG (Retrieval-Augmented Generation)  
-- 📊 Vector Database for relevant content retrieval  
-- 📧 Automated Email Sending with:
-  - Tailored Resume  
-  - Job Links  
-  - Company Details  
-- ⚡ Real-time processing and response  
+- 📄 Upload and parse resumes (PDF)
+- 🧠 Extract skills and key information
+- 🎯 Tailor resumes based on job descriptions
+- 🔍 Context-aware matching using RAG (Retrieval-Augmented Generation)
+- 📊 Uses Vector Database for relevant content retrieval
+- 📧 Automatically sends emails with:
+  - Tailored resume
+  - Job links
+  - Company details
+- ⚡ Real-time processing
 
 ---
 
@@ -28,18 +28,16 @@ An AI-powered system that analyzes user resumes and automatically tailors them f
 ### ⚙️ Backend
 - Node.js  
 - Express.js  
-- Python (FastAPI / Flask)
+- Python (Flask / FastAPI)
 
 ### 🧠 AI / ML
 - LangChain  
 - RAG Pipeline  
 - Vector Database  
 
-### 🗄️ Database
-- MongoDB  
-
 ### 🛠️ Tools
-- Git & GitHub  
+- Git  
+- GitHub  
 
 ---
 
