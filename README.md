@@ -38,7 +38,3 @@ An AI-powered system that analyzes user resumes and automatically tailors them f
 ### 🛠️ Tools
 - Git  
 - GitHub  
-
----
-
-## 📂 Project Structure
