@@ -1,34 +1,29 @@
 
 import os
-import smtplib
-import ssl
+import base64
+import resend
 
-from email.message import EmailMessage
 from dotenv import load_dotenv
 
-load_dotenv(override=True)
+load_dotenv()
 
-EMAIL_USER = os.getenv("EMAIL_USER")
-
-EMAIL_PASS = "".join(
-    os.getenv("EMAIL_PASS", "").split()
+RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+EMAIL_FROM = os.getenv(
+    "EMAIL_FROM",
+    "onboarding@resend.dev"
 )
 
 
 def send_email(to_email, subject, body, attachment_paths=None):
 
-    if not EMAIL_USER or not EMAIL_PASS:
-        raise ValueError(
-            "EMAIL_USER or EMAIL_PASS is missing from .env"
-        )
+    if not RESEND_API_KEY:
+        raise ValueError("RESEND_API_KEY is missing")
 
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = EMAIL_USER
-    msg["To"] = to_email
-    msg.set_content(body)
+    resend.api_key = RESEND_API_KEY
 
-    # Attach all generated resumes
+    attachments = []
+
+    # Attach generated resumes
     if attachment_paths:
         for attachment_path in attachment_paths:
 
@@ -38,30 +33,34 @@ def send_email(to_email, subject, body, attachment_paths=None):
                 )
 
             with open(attachment_path, "rb") as file:
-                msg.add_attachment(
-                    file.read(),
-                    maintype="application",
-                    subtype="vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    filename=os.path.basename(attachment_path)
-                )
+                encoded_content = base64.b64encode(
+                    file.read()
+                ).decode("utf-8")
 
-    # Send using Gmail SMTP with TLS
-    with smtplib.SMTP(
-        "smtp.gmail.com",
-        587,
-        timeout=30
-    ) as smtp:
+            attachments.append({
+                "filename": os.path.basename(attachment_path),
+                "content": encoded_content,
+                "content_type":
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            })
 
-        smtp.ehlo()
+    params = {
+        "from": EMAIL_FROM,
+        "to": [to_email],
+        "subject": subject,
+        "text": body,
+    }
 
-        smtp.starttls(
-            context=ssl.create_default_context()
-        )
+    if attachments:
+        params["attachments"] = attachments
 
-        smtp.ehlo()
+    try:
+        response = resend.Emails.send(params)
 
-        smtp.login(EMAIL_USER, EMAIL_PASS)
+        print("Email sent successfully:", response)
 
-        smtp.send_message(msg)
+        return True
 
-    return True
+    except Exception as error:
+        print("Resend email error:", str(error))
+        raise
