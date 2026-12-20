@@ -23,9 +23,17 @@ app = Flask(__name__)
 
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
-CORS(app, origins=[
-    "http://localhost:5173"
-])
+FRONTEND_URL = os.getenv("FRONTEND_URL")
+
+allowed_origins = [
+    "http://localhost:5173",
+    "https://resumeai-frontend-nine.vercel.app"
+]
+
+if FRONTEND_URL:
+    allowed_origins.append(FRONTEND_URL.rstrip("/"))
+
+CORS(app, origins=allowed_origins)
 
 
 @app.route("/", methods=["GET"])
