@@ -1,55 +1,66 @@
+
 import os
-import requests
 from dotenv import load_dotenv
+from google import genai
 
 load_dotenv()
 
-HF_API_KEY = os.getenv("HF_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-API_URL = "https://router.huggingface.co/v1/chat/completions"
+if not GEMINI_API_KEY:
+    raise ValueError(
+        "GEMINI_API_KEY is missing. Add it to your root .env file."
+    )
 
-headers = {
-    "Authorization": f"Bearer {HF_API_KEY}",
-    "Content-Type": "application/json"
-}
+client = genai.Client(api_key=GEMINI_API_KEY)
 
 
 def tailor_resume(resume_text, job_context):
 
     prompt = f"""
-You are an expert resume writer.
+You are an expert technical resume writer.
 
-TASK:
-Tailor the resume for the given job in professional format.
+Your task is to tailor a candidate's existing resume
+to match a specific job description.
 
-STRICT RULES:
-- Do NOT add any notes, explanations, headings like "Here is your resume"
-- Do NOT include the word "Note"
-- Do NOT include any introduction or conclusion
-- Output ONLY the final resume content
-- Keep it clean and professional
-- keep it in one page format
+IMPORTANT RULES:
+1. Never invent qualifications, work experience, or skills.
+2. Use only information present in the original resume.
+3. Highlight relevant existing technical skills.
+4. Use professional and ATS-friendly language.
+5. Include relevant keywords from the job description
+   only when supported by the candidate's experience.
+6. Keep the resume clear, concise, and professional.
+7. Do not add fictional projects or achievements.
 
-
-JOB:
-{job_context}
-
-RESUME:
+ORIGINAL RESUME:
 {resume_text}
 
-Return only final resume.
+JOB DESCRIPTION:
+{job_context}
+
+Generate the tailored resume in a clean format.
+Use appropriate headings such as:
+- Professional Summary
+- Technical Skills
+- Projects
+- Education
+- Experience
+
+Return only the tailored resume content.
 """
 
-    payload = {
-        "model": "meta-llama/Meta-Llama-3-8B-Instruct",
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.7,
-        "max_tokens": 800
-    }
+    try:
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt
+        )
 
-    res = requests.post(API_URL, headers=headers, json=payload)
+        if not response.text:
+            raise Exception("Gemini returned an empty response.")
 
-    if res.status_code != 200:
-        raise Exception(res.text)
+        return response.text.strip()
 
-    return res.json()["choices"][0]["message"]["content"]
+    except Exception as e:
+        raise Exception(f"Gemini API Error: {str(e)}")

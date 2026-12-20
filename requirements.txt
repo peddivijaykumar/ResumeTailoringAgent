@@ -1,0 +1,10 @@
+Flask
+flask-cors
+gunicorn
+pdfplumber
+python-docx
+pandas
+openpyxl
+requests
+python-dotenv
+google-genai

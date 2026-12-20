@@ -1,133 +1,140 @@
-import pdfplumber
-from docx import Document
+
 import os
-import pandas as pd
 import re
-import json
-import sys
+import pdfplumber
 
+from parser import parse_data
 from llm import tailor_resume
-from email_sender import send_email, EMAIL_USER
-
-OUTPUT_DIR = "outputs"
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-SEND_EMAIL = False
-if len(sys.argv) > 1 and sys.argv[1] == "send":
-    SEND_EMAIL = True
+from writer import save_resume
 
 
-# =========================
-# LOAD FILES
-# =========================
-resume_path = "./uploads/Resume_tex.pdf"
-excel_path = "./uploads/option2_job_links.xlsx"
-json_path = "./uploads/option2_jobs.json"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-df = pd.read_excel(excel_path)
+EXCEL_PATH = os.path.join(
+    BASE_DIR, "uploads", "option2_job_links.xlsx"
+)
 
-with open(json_path, "r") as f:
-    jobs_data = json.load(f)["jobs"]
+JSON_PATH = os.path.join(
+    BASE_DIR, "uploads", "option2_jobs.json"
+)
+
+OUTPUT_FOLDER = os.path.join(BASE_DIR, "outputs")
 
 
-# =========================
-# RESUME
-# =========================
-def extract_resume_text(path):
-    text = ""
-    with pdfplumber.open(path) as pdf:
+def extract_resume_text(pdf_path):
+
+    extracted_text = []
+
+    with pdfplumber.open(pdf_path) as pdf:
+
         for page in pdf.pages:
-            if page.extract_text():
-                text += page.extract_text() + "\n"
-    return text
+            text = page.extract_text()
+
+            if text:
+                extracted_text.append(text)
+
+    resume_text = "\n".join(extracted_text).strip()
+
+    if not resume_text:
+        raise ValueError(
+            "Could not extract text from the PDF. "
+            "Please upload a text-based PDF."
+        )
+
+    return resume_text
 
 
-base_resume = extract_resume_text(resume_path)
-print("\n===== RESUME LOADED =====\n")
+def create_job_context(job):
 
+    requirements = "\n".join(
+        f"- {item}" for item in job["requirements"]
+    )
 
-# =========================
-# UTILS
-# =========================
-def clean_filename(name):
-    return re.sub(r'[^a-zA-Z0-9_]', '_', name)
+    nice_to_have = "\n".join(
+        f"- {item}" for item in job["nice_to_have"]
+    )
 
+    return f"""
+JOB TITLE: {job['title']}
 
-def extract_email(text):
-    emails = re.findall(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", text)
-    if not emails:
-        return None
-    email = emails[0].strip()
-    email = re.sub(r'[\u200b\u200c\u200d\ufeff]', '', email)
-    email = email.rstrip(".,;:")
-    return email
+COMPANY: {job['company']}
 
+JOB DESCRIPTION:
+{job['description']}
 
-def get_job_details(job_id):
-    for job in jobs_data:
-        if job["id"] == job_id:
-            return job
-    return None
+REQUIRED SKILLS:
+{requirements}
 
+NICE TO HAVE:
+{nice_to_have}
 
-to_email = extract_email(base_resume) or EMAIL_USER
-
-
-# =========================
-# PROCESS
-# =========================
-for i, row in df.iterrows():
-    try:
-        job_id = int(row["#"])
-        job_title = row["Job Title"]
-        company = row["Company"]
-        url = row["URL"]
-
-        print("\n🚀 Processing:", job_title)
-
-        job_json = get_job_details(job_id)
-        if not job_json:
-            continue
-
-        job_context = f"""
-Job Title: {job_json['title']}
-Company: {job_json['company']}
-
-Description:
-{job_json['description']}
-
-Requirements:
-{', '.join(job_json['requirements'])}
+JOB APPLICATION LINK:
+{job['url']}
 """
 
-        tailored_resume = tailor_resume(base_resume, job_context)
 
-        doc = Document()
-        doc.add_heading(job_title, 0)
-        doc.add_paragraph(tailored_resume)
+def process_resume(pdf_path, request_id):
 
-        safe_job = clean_filename(job_title)
-        output_file = os.path.join(OUTPUT_DIR, f"{safe_job}.docx")
+    os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
-        doc.save(output_file)
-        print("📄 Saved:", output_file)
+    output_dir = os.path.join(OUTPUT_FOLDER, request_id)
+    os.makedirs(output_dir, exist_ok=True)
 
-        email_body = f"""
-Job Title: {job_title}
-Company: {company}
-URL: {url}
-"""
+    # Step 1: Extract text from uploaded PDF
+    resume_text = extract_resume_text(pdf_path)
 
-        if SEND_EMAIL:
-            send_email(
-                to_email=to_email,
-                subject=f"Resume - {job_title}",
-                body=email_body,
-                attachment_path=output_file
+    # Step 2: Read job details from Excel and JSON
+    jobs = parse_data(EXCEL_PATH, JSON_PATH)
+
+    if not jobs:
+        raise ValueError("No job postings found.")
+
+    generated_files = []
+    errors = []
+
+    # Step 3: Generate a tailored resume for every job
+    for job in jobs:
+
+        try:
+
+            job_context = create_job_context(job)
+
+            # Step 4: Generate tailored resume using Hugging Face
+            tailored_content = tailor_resume(
+                resume_text,
+                job_context
             )
-            print("✅ Email sent")
-        else:
-            print("📄 Email skipped")
 
-    except Exception as e:
-        print("❌ Error:", e)
+            if not tailored_content.strip():
+                raise ValueError("LLM returned empty resume content.")
+
+            # Step 5: Create a safe filename
+            title = re.sub(
+                r"[^a-zA-Z0-9_-]",
+                "_",
+                str(job["title"])
+            )
+
+            filename = f"job_{job['id']}_{title}.docx"
+
+            output_path = os.path.join(
+                output_dir,
+                filename
+            )
+
+            # Step 6: Save generated DOCX
+            save_resume(tailored_content, output_path)
+
+            generated_files.append(filename)
+
+        except Exception as error:
+
+            errors.append({
+                "job": str(job["title"]),
+                "error": str(error)
+            })
+
+    return {
+        "files": generated_files,
+        "errors": errors
+    }

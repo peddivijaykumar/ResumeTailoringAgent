@@ -1,41 +1,191 @@
+
+import os
+import uuid
+
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
-import os
-import shutil
+from werkzeug.utils import secure_filename
+from email_sender import send_email
 
-app = Flask(__name__)
-CORS(app)
+from main import process_resume
 
-UPLOAD_FOLDER = "uploads"
-OUTPUT_FOLDER = "outputs"
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
+OUTPUT_FOLDER = os.path.join(BASE_DIR, "outputs")
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
 
+app = Flask(__name__)
+
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
+
+CORS(app, origins=[
+    "http://localhost:5173"
+])
+
+
+@app.route("/", methods=["GET"])
+def home():
+
+    return jsonify({
+        "message": "Resume Tailoring API is running"
+    })
+
+
 @app.route("/upload", methods=["POST"])
 def upload():
+
+    if "file" not in request.files:
+        return jsonify({
+            "error": "No file uploaded"
+        }), 400
+
     file = request.files["file"]
 
-    filepath = os.path.join(UPLOAD_FOLDER, file.filename)
-    file.save(filepath)
+    if not file.filename:
+        return jsonify({
+            "error": "Please select a file"
+        }), 400
 
-    shutil.copy(filepath, os.path.join(UPLOAD_FOLDER, "Resume_tex.pdf"))
+    if not file.filename.lower().endswith(".pdf"):
+        return jsonify({
+            "error": "Only PDF files are allowed"
+        }), 400
 
-    os.system("python main.py send")
+    filename = secure_filename(file.filename)
 
-    return jsonify({"message": "Done"})
+    if not filename:
+        return jsonify({
+            "error": "Invalid filename"
+        }), 400
+
+    request_id = uuid.uuid4().hex
+
+    filepath = os.path.join(
+        UPLOAD_FOLDER,
+        f"{request_id}_{filename}"
+    )
+
+    try:
+
+        file.save(filepath)
+
+        result = process_resume(
+            filepath,
+            request_id
+        )
+
+        
+        if not result["files"]:
+            return jsonify({
+                "message": "Resume generation failed",
+                "files": [],
+                "errors": result["errors"]
+            }), 500
+
+        # Get recipient email from React form
+        recipient_email = request.form.get("email", "").strip()
+
+        email_status = "not_sent"
+        email_error = None
+
+        if recipient_email:
+            try:
+                # Get the full paths of generated resumes
+                attachment_paths = [
+                    os.path.join(
+                        OUTPUT_FOLDER,
+                        request_id,
+                        filename
+                    )
+                    for filename in result["files"]
+                ]
+
+                send_email(
+                    to_email=recipient_email,
+                    subject="Your Tailored Resumes",
+                    body=(
+                        "Hello,\n\n"
+                        "Your tailored resumes have been generated "
+                        "successfully. Please find the attached "
+                        "resume documents.\n\n"
+                        "Best regards"
+                    ),
+                    attachment_paths=attachment_paths
+                )
+
+                email_status = "sent"
+
+            except Exception as error:
+                app.logger.exception("Email sending failed")
+                email_status = "failed"
+                email_error = str(error)
+
+        return jsonify({
+            "message": "Resume tailoring completed",
+            "request_id": request_id,
+            "files": result["files"],
+            "errors": result["errors"],
+            "email_status": email_status,
+            "email_error": email_error
+        }), 200
 
 
-@app.route("/files")
-def files():
-    return jsonify(os.listdir(OUTPUT_FOLDER))
+    except Exception:
+
+        app.logger.exception("Resume processing failed")
+
+        return jsonify({
+            "error": "Resume processing failed. Check backend terminal."
+        }), 500
+
+    finally:
+
+        if os.path.exists(filepath):
+            os.remove(filepath)
 
 
-@app.route("/download/<filename>")
-def download(filename):
-    return send_from_directory(OUTPUT_FOLDER, filename, as_attachment=True)
+@app.route("/download/<request_id>/<filename>", methods=["GET"])
+def download(request_id, filename):
+
+    if not request_id.isalnum():
+        return jsonify({
+            "error": "Invalid request ID"
+        }), 400
+
+    if secure_filename(filename) != filename:
+        return jsonify({
+            "error": "Invalid filename"
+        }), 400
+
+    folder = os.path.join(
+        OUTPUT_FOLDER,
+        request_id
+    )
+
+    return send_from_directory(
+        folder,
+        filename,
+        as_attachment=True
+    )
+
+
+@app.errorhandler(413)
+def file_too_large(error):
+
+    return jsonify({
+        "error": "File is too large. Maximum size is 10 MB."
+    }), 413
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=True
+    )
