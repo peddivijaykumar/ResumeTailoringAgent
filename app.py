@@ -5,10 +5,14 @@ import uuid
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
-from email_sender import send_email
 
+from email_sender import send_email
 from main import process_resume
 
+
+# --------------------------------------------------
+# Application directories
+# --------------------------------------------------
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -19,22 +23,44 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
 
+# --------------------------------------------------
+# Flask application
+# --------------------------------------------------
+
 app = Flask(__name__)
 
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
-FRONTEND_URL = os.getenv("FRONTEND_URL")
+
+# --------------------------------------------------
+# CORS configuration
+# --------------------------------------------------
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").rstrip("/")
 
 allowed_origins = [
     "http://localhost:5173",
     "https://resumeai-frontend-nine.vercel.app"
 ]
 
-if FRONTEND_URL:
-    allowed_origins.append(FRONTEND_URL.rstrip("/"))
+if FRONTEND_URL and FRONTEND_URL not in allowed_origins:
+    allowed_origins.append(FRONTEND_URL)
 
-CORS(app, origins=allowed_origins)
+CORS(
+    app,
+    resources={
+        r"/*": {
+            "origins": allowed_origins
+        }
+    },
+    methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"]
+)
 
+
+# --------------------------------------------------
+# Home route
+# --------------------------------------------------
 
 @app.route("/", methods=["GET"])
 def home():
@@ -43,6 +69,10 @@ def home():
         "message": "Resume Tailoring API is running"
     })
 
+
+# --------------------------------------------------
+# Resume upload and processing
+# --------------------------------------------------
 
 @app.route("/upload", methods=["POST"])
 def upload():
@@ -80,14 +110,15 @@ def upload():
 
     try:
 
+        # Save uploaded PDF
         file.save(filepath)
 
+        # Process resume and generate tailored resumes
         result = process_resume(
             filepath,
             request_id
         )
 
-        
         if not result["files"]:
             return jsonify({
                 "message": "Resume generation failed",
@@ -95,22 +126,26 @@ def upload():
                 "errors": result["errors"]
             }), 500
 
-        # Get recipient email from React form
-        recipient_email = request.form.get("email", "").strip()
+        # Get recipient email from React frontend
+        recipient_email = request.form.get(
+            "email", ""
+        ).strip()
 
         email_status = "not_sent"
         email_error = None
 
+        # Send generated resumes through email
         if recipient_email:
+
             try:
-                # Get the full paths of generated resumes
+
                 attachment_paths = [
                     os.path.join(
                         OUTPUT_FOLDER,
                         request_id,
-                        filename
+                        generated_filename
                     )
-                    for filename in result["files"]
+                    for generated_filename in result["files"]
                 ]
 
                 send_email(
@@ -129,7 +164,11 @@ def upload():
                 email_status = "sent"
 
             except Exception as error:
-                app.logger.exception("Email sending failed")
+
+                app.logger.exception(
+                    "Email sending failed"
+                )
+
                 email_status = "failed"
                 email_error = str(error)
 
@@ -142,22 +181,31 @@ def upload():
             "email_error": email_error
         }), 200
 
-
     except Exception:
 
-        app.logger.exception("Resume processing failed")
+        app.logger.exception(
+            "Resume processing failed"
+        )
 
         return jsonify({
-            "error": "Resume processing failed. Check backend terminal."
+            "error": "Resume processing failed. Check backend logs."
         }), 500
 
     finally:
 
+        # Remove uploaded PDF after processing
         if os.path.exists(filepath):
             os.remove(filepath)
 
 
-@app.route("/download/<request_id>/<filename>", methods=["GET"])
+# --------------------------------------------------
+# Download generated resumes
+# --------------------------------------------------
+
+@app.route(
+    "/download/<request_id>/<filename>",
+    methods=["GET"]
+)
 def download(request_id, filename):
 
     if not request_id.isalnum():
@@ -182,6 +230,10 @@ def download(request_id, filename):
     )
 
 
+# --------------------------------------------------
+# File size error handler
+# --------------------------------------------------
+
 @app.errorhandler(413)
 def file_too_large(error):
 
@@ -189,6 +241,10 @@ def file_too_large(error):
         "error": "File is too large. Maximum size is 10 MB."
     }), 413
 
+
+# --------------------------------------------------
+# Run application locally
+# --------------------------------------------------
 
 if __name__ == "__main__":
 
